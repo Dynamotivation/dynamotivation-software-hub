@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -12,82 +13,89 @@ import 'package:hub_core/testing.dart';
 
 import 'yaru_window_mock.dart';
 
-Future<void> loadRealFonts() async {
-  // 1. Ubuntu text fonts
-  final yaruFontDir = Directory(
-    'C:/Users/user/AppData/Local/Pub/Cache/hosted/pub.dev/yaru-10.2.0/assets/fonts',
-  );
-  if (yaruFontDir.existsSync()) {
-    for (final family in ['Ubuntu', 'packages/yaru/Ubuntu']) {
-      final fontLoader = FontLoader(family);
-      for (final fontName in [
-        'Ubuntu-R.ttf',
-        'Ubuntu-B.ttf',
-        'Ubuntu-M.ttf',
-        'Ubuntu-L.ttf',
-      ]) {
-        final file = File('${yaruFontDir.path}/$fontName');
-        if (file.existsSync()) {
-          final data = file.readAsBytesSync();
-          fontLoader.addFont(Future.value(ByteData.view(data.buffer)));
+/// The root folder of [package], read from the workspace's package config.
+Directory? packageRoot(String package) {
+  var dir = Directory.current;
+  while (true) {
+    final config = File.fromUri(
+      dir.uri.resolve('.dart_tool/package_config.json'),
+    );
+    if (config.existsSync()) {
+      final json = jsonDecode(config.readAsStringSync()) as Map;
+      for (final entry in (json['packages'] as List).cast<Map>()) {
+        if (entry['name'] == package) {
+          return Directory.fromUri(config.uri.resolve('${entry['rootUri']}/'));
         }
       }
-      await fontLoader.load();
+      return null;
     }
+    if (dir.parent.path == dir.path) return null;
+    dir = dir.parent;
   }
+}
 
-  // 2. Yaru icon font
-  final yaruIconFile = File(
-    'C:/Users/user/AppData/Local/Pub/Cache/hosted/pub.dev/yaru-10.2.0/assets/yaru_icons.otf',
+/// Registers the files [names] in [dir] under each of [families]. A missing
+/// folder or file is skipped. Names are matched ignoring case because their
+/// casing can differ and Linux file systems are case sensitive.
+Future<void> loadFonts(
+  List<String> families,
+  Directory? dir,
+  List<String> names,
+) async {
+  if (dir == null || !dir.existsSync()) return;
+  final wanted = {for (final name in names) name.toLowerCase()};
+  final files = dir.listSync().whereType<File>().where(
+    (file) => wanted.contains(file.uri.pathSegments.last.toLowerCase()),
   );
-  if (yaruIconFile.existsSync()) {
-    for (final family in ['YaruIcons', 'packages/yaru/YaruIcons']) {
-      final iconLoader = FontLoader(family);
-      final data = yaruIconFile.readAsBytesSync();
-      iconLoader.addFont(Future.value(ByteData.view(data.buffer)));
-      await iconLoader.load();
+  if (files.isEmpty) return;
+  for (final family in families) {
+    final loader = FontLoader(family);
+    for (final file in files) {
+      loader.addFont(
+        Future.value(ByteData.sublistView(file.readAsBytesSync())),
+      );
     }
+    await loader.load();
   }
+}
 
-  // 3. MaterialIcons
-  final matFontFile = File(
-    'C:/Users/user/flutterSDK/flutter/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
+Future<void> loadRealFonts() async {
+  final yaru = packageRoot('yaru');
+  Directory? inYaru(String path) =>
+      yaru == null ? null : Directory.fromUri(yaru.uri.resolve(path));
+
+  // `flutter test` sets FLUTTER_ROOT for the test process.
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  final materialFonts = flutterRoot == null
+      ? null
+      : Directory('$flutterRoot/bin/cache/artifacts/material_fonts');
+  final windowsDir = Platform.environment['WINDIR'];
+
+  await loadFonts(
+    ['Ubuntu', 'packages/yaru/Ubuntu'],
+    inYaru('assets/fonts/'),
+    ['Ubuntu-R.ttf', 'Ubuntu-B.ttf', 'Ubuntu-M.ttf', 'Ubuntu-L.ttf'],
   );
-  if (matFontFile.existsSync()) {
-    final matLoader = FontLoader('MaterialIcons');
-    final data = matFontFile.readAsBytesSync();
-    matLoader.addFont(Future.value(ByteData.view(data.buffer)));
-    await matLoader.load();
-  }
-
-  // 4. Roboto
-  final robotoDir = Directory(
-    'C:/Users/user/flutterSDK/flutter/bin/cache/artifacts/material_fonts',
+  await loadFonts(
+    ['YaruIcons', 'packages/yaru/YaruIcons'],
+    inYaru('assets/'),
+    ['yaru_icons.otf'],
   );
-  if (robotoDir.existsSync()) {
-    final robotoLoader = FontLoader('Roboto');
-    for (final fontName in [
-      'roboto-regular.ttf',
-      'roboto-bold.ttf',
-      'roboto-medium.ttf',
-    ]) {
-      final file = File('${robotoDir.path}/$fontName');
-      if (file.existsSync()) {
-        final data = file.readAsBytesSync();
-        robotoLoader.addFont(Future.value(ByteData.view(data.buffer)));
-      }
-    }
-    await robotoLoader.load();
-  }
-
-  // 5. Segoe UI
-  final segoeFile = File('C:/Windows/Fonts/segoeui.ttf');
-  if (segoeFile.existsSync()) {
-    final segoeLoader = FontLoader('Segoe UI');
-    final data = segoeFile.readAsBytesSync();
-    segoeLoader.addFont(Future.value(ByteData.view(data.buffer)));
-    await segoeLoader.load();
-  }
+  await loadFonts(
+    ['MaterialIcons'],
+    materialFonts,
+    ['MaterialIcons-Regular.otf'],
+  );
+  await loadFonts(
+    ['Roboto'],
+    materialFonts,
+    ['Roboto-Regular.ttf', 'Roboto-Bold.ttf', 'Roboto-Medium.ttf'],
+  );
+  await loadFonts(
+    ['Segoe UI'],
+    windowsDir == null ? null : Directory('$windowsDir/Fonts'),
+    ['segoeui.ttf'],
+  );
 }
 
 void main() {
